@@ -59,7 +59,11 @@ async function readInvoice(bytes, mimeType, { key, model }) {
     headers: { "Content-Type": "application/json", "x-goog-api-key": key },
     body: JSON.stringify({
       contents: [{ parts: [{ text: PROMPT }, { inlineData: { mimeType, data: bytes.toString("base64") } }] }],
-      generationConfig: { responseMimeType: "application/json", maxOutputTokens: 4096 },
+      generationConfig: {
+        responseMimeType: "application/json",
+        maxOutputTokens: 4096,
+        ...(model === "gemini-3.8-flash" && { thinkingConfig: { thinkingLevel: "low" } }),
+      },
     }),
     signal: AbortSignal.timeout(44_000),
   });
