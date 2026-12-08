@@ -1,7 +1,13 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { EncryptedPDFError, PDFDocument } from "pdf-lib";
 
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024; // Leave room for multipart framing on Vercel.
 const MAX_PDF_PAGES = 10;
+// Leave time for Render field validation in the 60-second Vercel invocation.
+const GEMINI_BUDGET_MS = 44_000;
+const GEMINI_ATTEMPT_TIMEOUT_MS = 25_000;
+const GEMINI_MAX_ATTEMPTS = 3;
+const GEMINI_RETRYABLE = new Set([408, 429, 500, 502, 503, 504]);
 const RENDER_CHECK_URL = "https://rateright-darshan.onrender.com/api/check";
 const REQUIRED_FIELDS = [
   "invoice_id", "order_id", "vendor_id", "invoice_date", "actual_days",
@@ -53,8 +59,54 @@ function detectMime(bytes) {
   }
 }
 
+function retryAfterMs(header) {
+  if (!header) return 0;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const timestamp = Date.parse(header);
+  return Number.isFinite(timestamp) ? Math.max(0, timestamp - Date.now()) : 0;
+}
+
+async function requestGemini(url, options) {
+  const deadline = performance.now() + GEMINI_BUDGET_MS;
+  for (let attempt = 0; attempt < GEMINI_MAX_ATTEMPTS; attempt++) {
+    let response;
+    let networkError;
+    try {
+      const remaining = Math.max(1, Math.floor(deadline - performance.now()));
+      response = await fetch(url, {
+        ...options,
+        signal: AbortSignal.timeout(Math.min(remaining, GEMINI_ATTEMPT_TIMEOUT_MS)),
+      });
+      if (!GEMINI_RETRYABLE.has(response.status)) {
+        try {
+          return { response, body: await response.json() };
+        } catch (error) {
+          if (error instanceof SyntaxError) return { response, body: null };
+          if (!response.ok) return { response, body: null };
+          throw error;
+        }
+      }
+      void response.body?.cancel().catch(() => {});
+    } catch (error) {
+      if (!(error instanceof TypeError) && !["TimeoutError", "AbortError"].includes(error.name)) throw error;
+      networkError = error;
+    }
+
+    const backoff = Math.max(
+      retryAfterMs(response?.headers.get("Retry-After")),
+      1000 * (2 ** attempt) + Math.random() * 250,
+    );
+    if (attempt === GEMINI_MAX_ATTEMPTS - 1 || deadline - performance.now() < backoff + 4000) {
+      if (networkError) throw networkError;
+      return { response, body: null };
+    }
+    await delay(backoff);
+  }
+}
+
 async function readInvoice(bytes, mimeType, { key, model }) {
-  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent", {
+  const { response, body } = await requestGemini("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": key },
     body: JSON.stringify({
@@ -65,20 +117,18 @@ async function readInvoice(bytes, mimeType, { key, model }) {
         ...(model === "gemini-3.8-flash" && { thinkingConfig: { thinkingLevel: "low" } }),
       },
     }),
-    signal: AbortSignal.timeout(44_000),
   });
-  const body = await response.json();
   if (!response.ok) {
     if (response.status === 429) throw new Error("Gemini's quota or rate limit was reached. Try again later.");
-    if (/location is not supported/i.test(body.error?.message || "")) {
+    if (/location is not supported/i.test(body?.error?.message || "")) {
       throw new Error("Gemini rejected the Vercel server's location.");
     }
-    if ([401, 403, 404].includes(response.status) || /api key/i.test(body.error?.message || "")) {
+    if ([401, 403, 404].includes(response.status) || /api key/i.test(body?.error?.message || "")) {
       throw new Error("Gemini could not use the configured API key or model. Check the Vercel environment variables.");
     }
     throw new Error("Gemini could not read this invoice (HTTP " + response.status + ").");
   }
-  const text = body.candidates?.[0]?.content?.parts?.filter(part => !part.thought)
+  const text = body?.candidates?.[0]?.content?.parts?.filter(part => !part.thought)
     .map(part => part.text || "").join("");
   let parsed;
   try {
