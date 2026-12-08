@@ -3,25 +3,17 @@
  * All HTTP communication with the FastAPI backend flows through this file.
  */
 
-const PROD_API_BASE = "https://freightcost.onrender.com";
-
 // Dynamic API base resolution
 function getApiBase() {
   const custom = localStorage.getItem("FREIGHT_API_BASE");
   if (custom && custom.trim().startsWith("http")) {
     return custom.trim().replace(/\/+$/, "");
   }
-  const isLocal = typeof window !== "undefined" && window.location && (
-    window.location.hostname === "localhost" ||
-    window.location.hostname === "127.0.0.1" ||
-    window.location.port === "8000" ||
-    window.location.port === "3000" ||
-    window.location.port === "5500"
-  );
-  if (isLocal) {
+  const { hostname, port, origin } = window.location;
+  if (["localhost", "127.0.0.1"].includes(hostname) && ["3000", "5500"].includes(port)) {
     return "http://localhost:8000";
   }
-  return PROD_API_BASE;
+  return origin;
 }
 
 function setApiBase(url) {
@@ -50,7 +42,9 @@ async function apiCall(path, options = {}) {
       } catch (_) {
         if (rawText) errDetail = rawText.slice(0, 300);
       }
-      throw new Error(errDetail);
+      const error = new Error(errDetail);
+      error.status = res.status;
+      throw error;
     }
     return await res.json();
   } catch (err) {

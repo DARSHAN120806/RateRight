@@ -18,11 +18,5 @@
         }
       ]
     }
-  ],
-  "rewrites": [
-    {
-      "source": "/api/:path*",
-      "destination": "https://freightcost.onrender.com/api/:path*"
-    }
   ]
 }

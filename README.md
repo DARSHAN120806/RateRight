@@ -2,10 +2,7 @@
 
 AI-based freight invoice auditing and fair cost prediction for Indian road freight.
 
-RateRight reads a carrier's freight invoice from an image, asks the user to fill in any field the AI could not read, predicts what the trip should have cost, and estimates the risk that the invoice is overbilled. The result is a clear verdict, approved or flagged for audit, with the fair cost and the reasons behind it.
-
-- Live application: https://freight-cost-nine.vercel.app
-- Backend API: https://freightcost.onrender.com (health check at `/api/health`)
+RateRight reads a carrier's freight invoice from a PDF or image, asks the user to fill in any field the AI could not read, predicts what the trip should have cost, and estimates the risk that the invoice is overbilled. The result is a clear verdict, approved or flagged for audit, with the fair cost and the reasons behind it.
 
 This project was built as a TY B.Tech (Information Technology) Specialization Based Project at Vidyalankar Institute of Technology, Mumbai, 2026-27.
 
@@ -31,7 +28,7 @@ This project was built as a TY B.Tech (Information Technology) Specialization Ba
 
 ## Features
 
-- **Cloud invoice extraction.** A vision language model reads PNG, JPG or WEBP invoice images, including scans and phone photos. Google Gemini is tried first; if it fails or is over quota, the backend falls back to OpenRouter (Qwen2.5-VL-72B), then Groq, then Tesseract OCR with a text LLM.
+- **Cloud invoice extraction.** A vision language model reads PDF, PNG, JPG and WEBP invoices, including scans and phone photos. Upload one invoice per file, up to 10 MB. For PDFs, the extractor reads up to 10 pages together in order. Google Gemini is tried first; if it fails or is over quota, the backend falls back to OpenRouter (Qwen2.5-VL-72B), then Groq, then Tesseract OCR with a text LLM.
 - **Human-in-the-loop review.** Any required field the model could not read is highlighted and must be typed in. The models never run on incomplete data.
 - **Confidence gate.** Before scoring, the invoice must pass four checks: required fields present, numeric values parse, base freight + detention + toll equals the total within 2%, and the total and transit days fall in plausible ranges.
 - **Fair cost prediction (Model 1).** Predicts the expected trip cost with an 80% range (P10 to P90).
@@ -50,9 +47,9 @@ This project was built as a TY B.Tech (Information Technology) Specialization Ba
 ## How it works
 
 ```
- Frontend (Vercel)                       Backend (FastAPI on Render)                Data and models
+ Frontend (HTML and JavaScript)          Backend (FastAPI)                Data and models
  -----------------                       ---------------------------                ---------------
- 1. Upload invoice image  ---------->    POST /api/extract  ---------------------->  Gemini / OpenRouter / Groq
+ 1. Upload invoice PDF/image ------>    POST /api/extract  ---------------------->  Gemini / OpenRouter / Groq
                                          (normalise fields, list missing ones)
  2. Review and fill fields  -------->    POST /api/check   ----------------------->  Orders master (Supabase or CSV)
                                          (order exists, carrier matches,
@@ -106,7 +103,7 @@ An XGBoost classifier trained on out-of-fold Model 1 predictions, so it never le
 
 ### Price logic check
 
-Limits are learned from 56,543 genuine training invoices and stored in the Model 1 bundle:
+Limits are learned from 56,543 genuine training invoices and stored in the Model 1 feature metadata:
 
 - Predicted cost must lie between Rs 7.71 and Rs 83.29 per km.
 - A bill below 72.4% of the fair lower bound is flagged as too low.
@@ -206,7 +203,6 @@ frontend/
   demo/                 Demo invoices consistent with the orders master
 data/, real_cache/      Reference CSVs, weather and diesel caches, forecasts
 images/                 13 hard invoice images used for extraction testing
-phase_a_output/         Extraction benchmark images and results
 Dockerfile, render.yaml Backend container and Render configuration
 ```
 
@@ -217,8 +213,8 @@ Dockerfile, render.yaml Backend container and Render configuration
 Requirements: Python 3.12 and Tesseract OCR (only needed for the OCR fallback).
 
 ```bash
-git clone https://github.com/Chirag-Poojary/FreightCost.git
-cd FreightCost
+git clone https://github.com/DARSHAN120806/RateRight.git
+cd RateRight
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r backend/requirements.txt
@@ -231,7 +227,7 @@ Open http://localhost:8000. The backend serves the frontend as well, and the fro
 To run the API tests (no API keys or database needed):
 
 ```bash
-pip install pytest
+pip install pytest httpx
 SUPABASE_URL= SUPABASE_SERVICE_KEY= python -m pytest tests -q
 ```
 
@@ -241,7 +237,7 @@ Without Supabase credentials the backend runs on the local CSV files in `code/ou
 
 ## Configuration
 
-Set these in `backend/.env` locally, or as environment variables on Render. Configure at least one extraction provider.
+Set these in `backend/.env` locally or in the Render service environment. Configure at least one provider for automated invoice extraction.
 
 | Variable | Purpose |
 |---|---|
@@ -261,7 +257,7 @@ Model names are configurable because providers retire models regularly. Never co
 |---|---|---|
 | GET | `/api/health` | Service status, model status, database status and configured extractors |
 | GET | `/api/extractors` | Available extractors, required fields and all fields |
-| POST | `/api/extract` | Upload an invoice image; returns fields, missing fields, field issues and order summary. No ML runs |
+| POST | `/api/extract` | Upload a PDF (up to 10 pages) or invoice image; returns fields, missing fields, field issues and order summary. No ML runs |
 | POST | `/api/check` | Re-validate user-edited fields |
 | POST | `/api/score` | Run the gate, Model 1, Model 2 and price checks on confirmed fields. Returns 422 if a required field is empty |
 | POST | `/api/report` | Takes a scored `/api/score` result and returns the explainable audit report as a PDF (400 if the invoice was not scored) |
@@ -298,15 +294,15 @@ Training takes about 25 seconds on a laptop CPU. Commit the new model files and 
 
 ## Deployment
 
-- **Backend:** Docker container on Render, defined by `Dockerfile` and `render.yaml`. The image includes Tesseract OCR, the backend, the trained models and the reference data.
-- **Frontend:** Static site on Vercel from the `frontend/` folder. `frontend/vercel.json` forwards `/api/*` requests to the Render backend.
-- **Database:** Supabase. Create the tables with `backend/schema.sql`, then load the reference data with `backend/migrate_to_supabase.py`.
+Deploy the repository as a Docker web service on Render using `render.yaml`. The Dockerfile starts FastAPI, which serves the frontend and API from the same HTTPS address. Render checks `/api/health` before routing traffic to a new release.
+
+1. Connect this repository to Render and deploy the `main` branch using the Dockerfile in the repository root.
+2. Set an extraction provider key in the service environment. Use `GEMINI_API_KEY` and `GEMINI_MODEL` for Gemini, or choose one of the providers in [Configuration](#configuration).
+3. Open the deployed address. Check `/api/health` and upload a sample multi-page PDF from **Audit** to verify extraction.
+
+The service can run with the included synthetic CSV data. To persist audit history in a separate database, configure the two Supabase variables after creating the schema with `backend/schema.sql` and loading reference data with `backend/migrate_to_supabase.py`. Keep provider and database credentials in the service environment.
 
 ---
-
-## Engineering review
-
-A full review of the codebase, listing every problem found, its severity and whether it is fixed, is in [ENGINEERING_REVIEW.md](ENGINEERING_REVIEW.md).
 
 ## Limitations
 

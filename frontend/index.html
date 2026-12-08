@@ -7,14 +7,11 @@
   <meta name="description" content="RateRight reads truck freight invoices, predicts the fair cost of each trip and flags overbilling for businesses and MSMEs.">
   <meta name="robots" content="index, follow">
   <meta name="theme-color" content="#ffffff">
-  <link rel="canonical" href="https://freight-cost-nine.vercel.app/">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://freight-cost-nine.vercel.app/">
   <meta property="og:title" content="RateRight | Freight Invoice Audit">
   <meta property="og:description" content="Read freight invoices with AI, check them against a fair cost and flag overbilling.">
-  <meta property="og:image" content="https://freight-cost-nine.vercel.app/og-preview.png">
   <meta property="og:site_name" content="RateRight">
-  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:card" content="summary">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -67,7 +64,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         </button>
         <div class="breadcrumb"><span>RateRight</span><span class="sep">/</span><strong id="topbar-title">Invoice Audit</strong></div>
-        <a class="topbar-link" href="https://github.com/Chirag-Poojary/FreightCost" target="_blank" rel="noopener">Documentation</a>
+        <a class="topbar-link" href="https://github.com/DARSHAN120806/RateRight#readme" target="_blank" rel="noopener">Documentation</a>
       </header>
 
       <main class="main-content">
@@ -78,7 +75,7 @@
             <strong>Cannot reach the RateRight server</strong>
             <p>The app tried to contact <code id="current-api-base"></code> and got no response. The free server sleeps when idle and can take up to a minute to wake up. If you run your own backend, enter its URL below.</p>
             <div class="inline-form">
-              <input type="url" id="backend-url-input" class="form-input" placeholder="https://freightcost.onrender.com" aria-label="Backend URL">
+              <input type="url" id="backend-url-input" class="form-input" placeholder="Use this site by default" aria-label="Backend URL">
               <button type="button" id="save-backend-url-btn" class="btn btn-primary btn-sm">Connect</button>
               <button type="button" id="reset-backend-url-btn" class="btn btn-secondary btn-sm">Reset to default</button>
             </div>
@@ -120,14 +117,14 @@
               <div class="card-head">
                 <div>
                   <h2>Upload your invoice</h2>
-                  <p class="card-sub">PNG, JPG or WEBP. Scans and phone photos both work. Maximum 10 MB.</p>
+                  <p class="card-sub">PDF (up to 10 pages), PNG, JPG or WEBP. Maximum 10 MB per file.</p>
                 </div>
               </div>
 
-              <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload invoice image">
-                <input type="file" id="file-input" accept="image/png, image/jpeg, image/webp" hidden>
+              <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload invoice PDF or image">
+                <input type="file" id="file-input" accept=".pdf, application/pdf, image/png, image/jpeg, image/webp" hidden>
                 <svg class="dropzone-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M5 15v4h14v-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                <div class="dropzone-text">Drag and drop an invoice image, or <span class="link-text">browse files</span></div>
+                <div class="dropzone-text">Drag and drop an invoice PDF or image, or <span class="link-text">browse files</span></div>
               </div>
 
               <div id="file-preview" class="file-preview hidden">
@@ -173,10 +170,13 @@
             <div id="review-banner" class="alert-banner alert-info"></div>
             <div class="review-grid">
               <div class="review-image">
-                <a id="review-image-link" target="_blank" rel="noopener" title="Open full size">
-                  <img id="review-image" alt="Uploaded invoice">
-                </a>
-                <div class="field-hint">Click the image to open it full size.</div>
+                <div id="review-photo">
+                  <a id="review-image-link" target="_blank" rel="noopener" title="Open full size">
+                    <img id="review-image" alt="Uploaded invoice">
+                  </a>
+                  <div class="field-hint">Click the image to open it full size.</div>
+                </div>
+                <a id="review-pdf-link" class="btn btn-secondary hidden" target="_blank" rel="noopener">Open invoice PDF in a new tab</a>
                 <div id="order-summary" class="order-summary hidden"></div>
               </div>
               <form id="fields-form" class="fields-form" novalidate>

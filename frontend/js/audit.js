@@ -57,9 +57,13 @@ function escapeHtml(s) {
 const toIsoDate = v => { const m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(v || ""); return m ? `${m[3]}-${m[2]}-${m[1]}` : (v || ""); };
 const fromIsoDate = v => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || ""); return m ? `${m[3]}-${m[2]}-${m[1]}` : v; };
 
+const isPdfFile = file => file.type === "application/pdf" ||
+  ((!file.type || file.type === "application/octet-stream") && /\.pdf$/i.test(file.name));
+
 const auditPage = {
   selectedFile: null,
-  imageUrl: null,
+  fileUrl: null,
+  readingInvoice: false,
   extraction: null,     // last /api/extract response
   aiFields: {},         // values exactly as the model read them
   issues: {},
@@ -217,28 +221,34 @@ const auditPage = {
   },
 
   setFile(file) {
-    if (!/^image\/(png|jpe?g|webp)$/.test(file.type)) {
-      this.showError("Please upload a PNG, JPG or WEBP image of the invoice.");
+    const isPdf = isPdfFile(file);
+    if (!isPdf && !/^image\/(png|jpe?g|webp)$/.test(file.type)) {
+      this.showError("Upload a PDF or a PNG, JPG or WEBP invoice image.");
       return false;
     }
     if (file.size > 10 * 1024 * 1024) {
-      this.showError("That image is larger than 10 MB. Please upload a smaller scan or photo.");
+      this.showError("The invoice file is larger than 10 MB. Choose a smaller file.");
       return false;
     }
     this.selectedFile = file;
-    if (this.imageUrl) URL.revokeObjectURL(this.imageUrl);
-    this.imageUrl = URL.createObjectURL(file);
-    this.fileThumb.src = this.imageUrl;
+    if (this.fileUrl) URL.revokeObjectURL(this.fileUrl);
+    this.fileUrl = URL.createObjectURL(isPdf ? file.slice(0, file.size, "application/pdf") : file);
+    this.fileThumb.classList.toggle("hidden", isPdf);
+    if (isPdf) this.fileThumb.removeAttribute("src");
+    else this.fileThumb.src = this.fileUrl;
     this.fileName.textContent = file.name;
-    this.fileSize.textContent = `${(file.size / 1024).toFixed(0)} KB`;
+    this.fileSize.textContent = `${isPdf ? "PDF · " : ""}${(file.size / 1024).toFixed(0)} KB`;
     this.filePreview.classList.remove("hidden");
-    this.extractBtn.disabled = false;
+    this.extractBtn.disabled = this.readingInvoice;
     this.hideError();
     return true;
   },
 
   clearFile() {
     this.selectedFile = null;
+    if (this.fileUrl) URL.revokeObjectURL(this.fileUrl);
+    this.fileUrl = null;
+    this.fileThumb.removeAttribute("src");
     this.fileInput.value = "";
     this.filePreview.classList.add("hidden");
     this.extractBtn.disabled = true;
@@ -266,21 +276,32 @@ const auditPage = {
 
   // -------------------------------------------------------------- step 1
   async runExtract() {
-    if (!this.selectedFile) return;
+    const file = this.selectedFile;
+    const fileUrl = this.fileUrl;
+    if (!file || this.readingInvoice) return;
+    this.readingInvoice = true;
     this.hideError();
-    this.setBusy(this.extractBtn, this.extractSpinner, this.extractBtnText, true, "Reading invoice…");
+    const label = isPdfFile(file) ? "Reading PDF pages…" : "Reading invoice…";
+    this.setBusy(this.extractBtn, this.extractSpinner, this.extractBtnText, true, label);
     try {
-      const res = await api.extract(this.selectedFile, this.extractorSelect.value);
-      this.openReview(res);
+      const res = await api.extract(file, this.extractorSelect.value);
+      if (this.fileUrl === fileUrl) this.openReview(res);
     } catch (err) {
+      if (this.fileUrl !== fileUrl) return;
+      if ([413, 415, 422].includes(err.status)) {
+        this.showError(err.message);
+        return;
+      }
       // Reading failed entirely: still let the user type the details in.
       this.showError(`The invoice could not be read automatically (${err.message}). Please enter the details by hand.`);
       this.openReview({
         fields: {}, missing_fields: REQUIRED_DEFAULT, required_fields: REQUIRED_DEFAULT,
-        field_issues: {}, extractor_used: "manual", extractor_model: null, fallback_errors: [], filename: this.selectedFile.name,
+        field_issues: {}, extractor_used: "manual", extractor_model: null, fallback_errors: [], filename: file.name,
       }, true);
     } finally {
+      this.readingInvoice = false;
       this.setBusy(this.extractBtn, this.extractSpinner, this.extractBtnText, false, "Read invoice");
+      this.extractBtn.disabled = !this.selectedFile;
     }
   },
 
@@ -298,8 +319,21 @@ const auditPage = {
     badge.title = res.fallback_errors?.length
       ? "Switched model after: " + res.fallback_errors.map(e => `${e.provider}: ${e.error}`).join("\n") : "";
 
-    document.getElementById("review-image").src = this.imageUrl;
-    document.getElementById("review-image-link").href = this.imageUrl;
+    const isPdf = isPdfFile(this.selectedFile);
+    const reviewImage = document.getElementById("review-image");
+    const imageLink = document.getElementById("review-image-link");
+    const pdfLink = document.getElementById("review-pdf-link");
+    document.getElementById("review-photo").classList.toggle("hidden", isPdf);
+    pdfLink.classList.toggle("hidden", !isPdf);
+    if (isPdf) {
+      pdfLink.href = this.fileUrl;
+      reviewImage.removeAttribute("src");
+      imageLink.removeAttribute("href");
+    } else {
+      reviewImage.src = this.fileUrl;
+      imageLink.href = this.fileUrl;
+      pdfLink.removeAttribute("href");
+    }
 
     const section = (title, keys, isReq) => `
       <fieldset class="field-section">

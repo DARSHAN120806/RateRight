@@ -55,7 +55,7 @@ const router = {
     if (resetBtn && input) {
       resetBtn.addEventListener("click", async () => {
         localStorage.removeItem("FREIGHT_API_BASE");
-        input.value = "https://freightcost.onrender.com";
+        input.value = "";
         api.setBaseUrl("");
         resetBtn.disabled = true;
         resetBtn.textContent = "Resetting...";

@@ -3,7 +3,7 @@ FastAPI backend for the invoice audit web app.
 
 Audit flow (two steps, human-in-the-loop):
 
-  1. POST /api/extract   image -> cloud vision model -> fields + list of
+  1. POST /api/extract   invoice file -> cloud vision model -> fields + list of
                          required fields it could not read + validation checks.
                          No ML runs here.
   2. POST /api/score     the user-confirmed fields (AI-extracted + manually
@@ -23,9 +23,11 @@ import os
 import sys
 import tempfile
 from datetime import timedelta
+from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
 _CURR_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -45,7 +47,7 @@ import extractors                                                 # noqa: E402
 import live_context                                               # noqa: E402
 from audit_core import (FreightCostModel, InvoiceRiskModel,  # noqa: E402
                         build_model2_features, causal_vendor_risk, check_inputs,
-                        confidence_gate, load_bundle, score_model2)
+                        confidence_gate, score_model2)
 from db import Db                                                 # noqa: E402
 import report                                                     # noqa: E402
 from schemas import (AuditResult, ContextResponse, DashboardStats,  # noqa: E402
@@ -115,8 +117,22 @@ def get_db():
 
 def load_models():
     global _m1, _m2
-    _m1 = FreightCostModel(load_bundle(os.path.join(MODEL_DIR, "model_1_freight_cost.pkl")))
-    _m2 = InvoiceRiskModel(load_bundle(os.path.join(MODEL_DIR, "model_2_invoice_risk.pkl")))
+    from xgboost import XGBClassifier, XGBRegressor
+
+    model_dir = Path(MODEL_DIR)
+    cost_bundle = {"meta": json.loads((model_dir / "model_1_features.json").read_text(encoding="utf-8"))}
+    for key, suffix in (("point", ""), ("p10", "_p10"), ("p90", "_p90")):
+        model = XGBRegressor()
+        model.load_model(model_dir / f"model_1_freight_cost{suffix}.json")
+        cost_bundle[key] = model
+
+    risk_bundle = json.loads((model_dir / "model_2_features.json").read_text(encoding="utf-8"))
+    risk_model = XGBClassifier()
+    risk_model.load_model(model_dir / "model_2_invoice_risk.json")
+    risk_bundle["model"] = risk_model
+
+    _m1 = FreightCostModel(cost_bundle)
+    _m2 = InvoiceRiskModel(risk_bundle)
 
 
 @app.get("/api/health")
@@ -296,32 +312,41 @@ def _field_checks(fields, db):
     return issues, summary
 
 
-@app.post("/api/extract", response_model=ExtractResponse)
-async def extract_invoice(file: UploadFile = File(...), extractor: str = "auto"):
-    db = get_db()
-    data = await file.read(MAX_UPLOAD_BYTES + 1)
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="The image is larger than 10 MB. Please upload a smaller file.")
+def _extract_image(data, extractor):
+    from io import BytesIO
+    from PIL import Image
+
     try:
-        from io import BytesIO
-        from PIL import Image
-        fmt = Image.open(BytesIO(data)).format
-    except Exception:
+        with Image.open(BytesIO(data)) as image:
+            fmt = image.format
+    except (OSError, Image.DecompressionBombError):
         fmt = None
     if fmt not in ALLOWED_IMAGE_FORMATS:
-        raise HTTPException(status_code=415, detail="Please upload a PNG, JPG or WEBP image of the invoice.")
-    suffix = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}[fmt]
-    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        tmp.write(data)
-        tmp_path = tmp.name
-    try:
-        fields, meta = extractors.extract(tmp_path, extractor)
-    except extractors.ExtractionError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-    finally:
-        os.unlink(tmp_path)
+        raise HTTPException(status_code=415, detail="Upload a PDF or a PNG, JPG or WEBP invoice image.")
+    with tempfile.TemporaryDirectory(prefix="invoice-image-") as directory:
+        suffix = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}[fmt]
+        path = os.path.join(directory, "invoice" + suffix)
+        with open(path, "wb") as image_file:
+            image_file.write(data)
+        return extractors.extract(path, extractor)
 
-    issues, order_summary = _field_checks(fields, db)
+
+@app.post("/api/extract", response_model=ExtractResponse)
+async def extract_invoice(file: UploadFile = File(...), extractor: str = "auto"):
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="The invoice file is larger than 10 MB.")
+    try:
+        if data.startswith(b"%PDF-"):
+            fields, meta = await run_in_threadpool(extractors.extract_pdf, data, extractor)
+        else:
+            fields, meta = await run_in_threadpool(_extract_image, data, extractor)
+    except extractors.InvalidPdfError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except extractors.ExtractionError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    issues, order_summary = _field_checks(fields, get_db())
     missing = extractors.missing_required(fields)
     return {
         "filename": file.filename,

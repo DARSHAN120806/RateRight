@@ -1,7 +1,7 @@
 services:
   - type: web
-    name: freightcost-api
-    env: docker
+    name: rateright-darshan
+    runtime: docker
     dockerfilePath: Dockerfile
     plan: free
     region: oregon

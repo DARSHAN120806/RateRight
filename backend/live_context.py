@@ -34,7 +34,7 @@ _DATA_DIRS = [os.path.join(_BUNDLE, "code", "output"), os.path.join(_BUNDLE, "da
 ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 DIESEL_URL = "https://www.goodreturns.in/diesel-price.html"
-UA = {"user-agent": "Mozilla/5.0 (FreightCost audit; +https://freight-cost-nine.vercel.app)"}
+UA = {"user-agent": "Mozilla/5.0 (RateRight freight audit)"}
 
 _lock = threading.Lock()
 _cache = {}            # key -> (expires_at, value)

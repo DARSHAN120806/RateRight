@@ -23,6 +23,9 @@ import time
 import urllib.error
 import urllib.request
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Lock
 
 FIELDS = [
     "invoice_id", "order_id", "vendor_id", "invoice_date", "origin",
@@ -107,12 +110,64 @@ Rules:
 - Ignore stamps, signatures and handwritten notes unless they are the only source.
 - No markdown, no commentary -- JSON only."""
 
+MULTIPAGE_INSTRUCTIONS = (
+    "\n\nThe numbered pages belong to one invoice. Read all pages in order. "
+    "Combine information across pages into one invoice record. Use the final "
+    "invoice total rather than a page subtotal or amount carried forward. "
+    "If multiple distinct invoices are present, do not combine their fields."
+)
+MAX_PDF_PAGES = 10
+# PDFium calls must be serialized even when requests use different documents.
+_PDFIUM_LOCK = Lock()
+
 _DIGIT_FIX = str.maketrans({"O": "0", "o": "0", "l": "1", "I": "1",
                             "S": "5", "B": "8", "Z": "2"})
 
 
 class ExtractionError(RuntimeError):
     pass
+
+
+class InvalidPdfError(ValueError):
+    pass
+
+
+def extract_pdf(data, provider="auto"):
+    """Render all PDF pages and extract one invoice record."""
+    import pypdfium2 as pdfium
+    from pypdfium2.raw import FPDF_ERR_PASSWORD
+
+    with TemporaryDirectory(prefix="invoice-pages-") as directory:
+        pages = []
+        with _PDFIUM_LOCK:
+            try:
+                with pdfium.PdfDocument(data) as document:
+                    page_count = len(document)
+                    if not page_count:
+                        raise InvalidPdfError("The PDF has no pages. Upload a PDF containing the invoice.")
+                    if page_count > MAX_PDF_PAGES:
+                        raise InvalidPdfError(
+                            f"PDFs can contain up to {MAX_PDF_PAGES} pages. Upload only the pages for this invoice."
+                        )
+                    for page_number in range(page_count):
+                        page = document[page_number]
+                        try:
+                            scale = min(3, 2000 / max(page.get_size()))
+                            bitmap = page.render(scale=scale)
+                            try:
+                                path = Path(directory) / f"page-{page_number + 1}.png"
+                                bitmap.to_pil().save(path)
+                                pages.append(path)
+                            finally:
+                                bitmap.close()
+                        finally:
+                            page.close()
+            except pdfium.PdfiumError as exc:
+                if exc.err_code == FPDF_ERR_PASSWORD:
+                    raise InvalidPdfError("The PDF is password-protected. Upload an unlocked copy.") from exc
+                raise InvalidPdfError("The PDF could not be read. Upload a valid PDF or an invoice photo.") from exc
+
+        return _extract_pages(pages, provider)
 
 
 def _cfg_ready(name):
@@ -139,13 +194,14 @@ def available_extractors():
 
 def _encode_image(path, max_side=2000):
     from PIL import Image, ImageOps
-    img = ImageOps.exif_transpose(Image.open(path))
+    with Image.open(path) as source:
+        img = ImageOps.exif_transpose(source)
     if img.mode != "RGB":
         img = img.convert("RGB")
     w, h = img.size
     if max(w, h) > max_side:
         s = max_side / max(w, h)
-        img = img.resize((int(w * s), int(h * s)), Image.Resampling.LANCZOS)
+        img = img.resize((max(1, int(w * s)), max(1, int(h * s))), Image.Resampling.LANCZOS)
     buf = BytesIO()
     img.save(buf, format="JPEG", quality=92)
     return base64.b64encode(buf.getvalue()).decode()
@@ -258,7 +314,14 @@ def normalise_date(s):
     return s
 
 
-def _extract_vision(provider, image_path):
+def _extract_vision(provider, page_images):
+    content = [{"type": "text", "text": PROMPT}]
+    if len(page_images) > 1:
+        content[0]["text"] += MULTIPAGE_INSTRUCTIONS
+    for page_number, image in enumerate(page_images, start=1):
+        if len(page_images) > 1:
+            content.append({"type": "text", "text": f"Page {page_number} of {len(page_images)}"})
+        content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image}"}})
     cfg = PROVIDERS[provider]
     url = os.environ.get(cfg["url_env"]) if provider == "custom" else cfg["url"]
     if provider == "custom":
@@ -272,10 +335,7 @@ def _extract_vision(provider, image_path):
         "temperature": 0,
         "max_tokens": 1500,
         "response_format": {"type": "json_object"},
-        "messages": [{"role": "user", "content": [
-            {"type": "text", "text": PROMPT},
-            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{_encode_image(image_path)}"}},
-        ]}],
+        "messages": [{"role": "user", "content": content}],
     }
     try:
         resp = _post(url, key, body)
@@ -290,17 +350,25 @@ def _extract_vision(provider, image_path):
     return normalise(_parse_json(content)), model
 
 
-def _extract_ocr_llm(image_path):
+def _extract_ocr_llm(page_paths):
     import pytesseract
     from PIL import Image
-    text = pytesseract.image_to_string(Image.open(image_path), config="--psm 6")
+
+    prompt = PROMPT
+    if len(page_paths) > 1:
+        prompt += MULTIPAGE_INSTRUCTIONS
+    text_pages = []
+    for page_number, path in enumerate(page_paths, start=1):
+        with Image.open(path) as image:
+            text = pytesseract.image_to_string(image, config="--psm 6")
+        text_pages.append(f"Page {page_number} of {len(page_paths)}\n{text[:6000]}")
     model = os.environ.get("GROQ_TEXT_MODEL", "openai/gpt-oss-120b")
     body = {
         "model": model, "temperature": 0, "max_tokens": 1500,
         "response_format": {"type": "json_object"},
         "messages": [{"role": "user", "content":
-                      PROMPT + "\n\nThe document has been OCR'd (may contain character errors):\n---\n"
-                      + text[:6000] + "\n---"}],
+                      prompt + "\n\nThe document has been OCR'd (may contain character errors):\n---\n"
+                      + "\n\n".join(text_pages) + "\n---"}],
     }
     resp = _post("https://api.groq.com/openai/v1/chat/completions", os.environ.get("GROQ_API_KEY"), body)
     return normalise(_parse_json(resp["choices"][0]["message"]["content"])), model
@@ -313,6 +381,10 @@ def extract(image_path, provider="auto"):
     answered and any providers that failed on the way -- surfaced in the UI so
     a silent fallback never hides a misconfigured key.
     """
+    return _extract_pages([image_path], provider)
+
+
+def _extract_pages(page_paths, provider):
     order = [p for p in FALLBACK_ORDER if _cfg_ready(p)]
     if provider in order:
         order.remove(provider)
@@ -323,12 +395,15 @@ def extract(image_path, provider="auto"):
             "OPENROUTER_API_KEY or CLOUD_VLM_URL on the backend.")
 
     errors = []
+    page_images = None
     for p in order:
         try:
             if p == "groq-ocr":
-                fields, model = _extract_ocr_llm(image_path)
+                fields, model = _extract_ocr_llm(page_paths)
             else:
-                fields, model = _extract_vision(p, image_path)
+                if page_images is None:
+                    page_images = [_encode_image(path) for path in page_paths]
+                fields, model = _extract_vision(p, page_images)
             return fields, {"provider": p, "model": model, "errors": errors}
         except Exception as e:
             errors.append({"provider": p, "error": str(e)[:300]})

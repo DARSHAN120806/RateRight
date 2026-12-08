@@ -7,6 +7,7 @@ FROM python:3.12-slim
 # Prevent Python from writing .pyc files and enable unbuffered logging
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+ENV OMP_NUM_THREADS=2
 
 # Install system dependencies including Tesseract OCR and image libraries
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -28,7 +29,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/ backend/
 COPY extraction_scripts/ extraction_scripts/
 COPY code/ code/
-COPY phase_a_output/ phase_a_output/
 COPY frontend/ frontend/
 
 # Expose default port
