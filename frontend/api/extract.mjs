@@ -61,7 +61,7 @@ async function readInvoice(bytes, mimeType, { key, model }) {
       contents: [{ parts: [{ text: PROMPT }, { inlineData: { mimeType, data: bytes.toString("base64") } }] }],
       generationConfig: { responseMimeType: "application/json", maxOutputTokens: 4096 },
     }),
-    signal: AbortSignal.timeout(75_000),
+    signal: AbortSignal.timeout(44_000),
   });
   const body = await response.json();
   if (!response.ok) {
@@ -135,7 +135,7 @@ async function extract(request) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ fields }),
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) throw new Error("Unable to validate invoice fields");
     checked = await response.json();

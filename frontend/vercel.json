@@ -24,7 +24,7 @@
   ],
   "functions": {
     "api/extract.mjs": {
-      "maxDuration": 120
+      "maxDuration": 60
     }
   },
   "rewrites": [
