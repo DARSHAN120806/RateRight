@@ -54,3 +54,7 @@ chi_freight_models.zip
 # Temporary scratch scripts
 scratch/
 
+
+# Vercel and frontend dependencies
+/frontend/.vercel/
+/frontend/node_modules/

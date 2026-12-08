@@ -62,6 +62,7 @@ const isPdfFile = file => file.type === "application/pdf" ||
 
 const auditPage = {
   selectedFile: null,
+  maxUploadBytes: 10 * 1024 * 1024,
   fileUrl: null,
   readingInvoice: false,
   extraction: null,     // last /api/extract response
@@ -136,7 +137,12 @@ const auditPage = {
   // ---------------------------------------------------------------- setup
   async loadExtractors() {
     try {
-      const { extractors } = await api.extractors();
+      const { extractors, max_upload_bytes: maxUploadBytes } = await api.extractors();
+      if (Number.isSafeInteger(maxUploadBytes) && maxUploadBytes > 0) {
+        this.maxUploadBytes = maxUploadBytes;
+        document.getElementById("invoice-file-help").textContent =
+          "PDF (up to 10 pages), PNG, JPG or WEBP. Maximum " + maxUploadBytes / (1024 * 1024) + " MB per file.";
+      }
       this.extractors = extractors;
       extractors.forEach(x => {
         const opt = new Option(`${x.label} (${x.model})${x.configured ? "" : ", not configured"}`, x.id);
@@ -159,7 +165,7 @@ const auditPage = {
     const sel = this.extractorSelect.value;
     const x = sel === "auto" ? ready[0] : list.find(e => e.id === sel);
     this.extractorHint.textContent = sel === "auto"
-      ? `Uses ${x.label} first and switches to the next model if it is busy.`
+      ? (ready.length > 1 ? `Uses ${x.label} first and switches to another model if needed.` : x.label)
       : `${x.label} (${x.model})`;
   },
 
@@ -226,8 +232,8 @@ const auditPage = {
       this.showError("Upload a PDF or a PNG, JPG or WEBP invoice image.");
       return false;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      this.showError("The invoice file is larger than 10 MB. Choose a smaller file.");
+    if (file.size > this.maxUploadBytes) {
+      this.showError("Choose an invoice file up to " + this.maxUploadBytes / (1024 * 1024) + " MB.");
       return false;
     }
     this.selectedFile = file;
@@ -279,6 +285,10 @@ const auditPage = {
     const file = this.selectedFile;
     const fileUrl = this.fileUrl;
     if (!file || this.readingInvoice) return;
+    if (file.size > this.maxUploadBytes) {
+      this.showError("Choose an invoice file up to " + this.maxUploadBytes / (1024 * 1024) + " MB.");
+      return;
+    }
     this.readingInvoice = true;
     this.hideError();
     const label = isPdfFile(file) ? "Reading PDF pages…" : "Reading invoice…";

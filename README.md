@@ -304,6 +304,14 @@ The service can run with the included synthetic CSV data. To persist audit histo
 
 ---
 
+
+### Vercel extraction preview
+
+Deploy `frontend/` as a separate Vercel project. The function in Washington, D.C. (`iad1`) sends the original PDF to Gemini. Order lookup, scoring and reporting use the existing Render service.
+
+Set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` in Vercel's environment settings, then redeploy. The default model is `gemini-3.8-flash`. The preview accepts PDF, PNG, JPG and WEBP uploads of up to 4 MB, including PDFs of up to 10 pages.
+
+
 ## Limitations
 
 - The orders and invoices are generated; only the weather and diesel inputs are real data. The models should be retrained on real company invoices before production use.

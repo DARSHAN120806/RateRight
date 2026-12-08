@@ -18,5 +18,27 @@
         }
       ]
     }
+  ],
+  "regions": [
+    "iad1"
+  ],
+  "functions": {
+    "api/extract.mjs": {
+      "maxDuration": 120
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/extractors",
+      "destination": "/api/extract"
+    },
+    {
+      "source": "/api/:path(health|check|score|report|context|hubs|vendors|dashboard|quote)",
+      "destination": "https://rateright-darshan.onrender.com/api/:path"
+    },
+    {
+      "source": "/api/audits/:path*",
+      "destination": "https://rateright-darshan.onrender.com/api/audits/:path*"
+    }
   ]
 }
